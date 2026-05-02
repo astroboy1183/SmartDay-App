@@ -1,0 +1,2353 @@
+================================================================
+SMARTDAY — COMPLETE PROJECT CONTEXT EXPORT
+Generated: Sat May  2 10:22:38 AM IST 2026
+================================================================
+
+################################################################
+# CLAUDE.md (Project Overview)
+################################################################
+# SmartDay — AI-Powered Daily Task Planner
+> This file is the permanent project context for Claude Code.
+> Read this before helping with any task in this project.
+
+---
+
+## What is SmartDay?
+
+SmartDay is an AI-powered daily task planner and habit tracker for Android.
+It uses the Claude API to intelligently schedule tasks based on the user's
+history, priorities, and focus hours. It works fully offline and syncs to
+the cloud when internet is available.
+
+**Tagline:** "Your smartest day starts here."
+
+---
+
+## Tech stack
+
+| Layer | Technology | Purpose |
+|---|---|---|
+| Language | TypeScript | Strictly typed JS — like Python with mandatory type hints |
+| Framework | React Native + Expo | Cross-platform mobile, no Android Studio needed |
+| Local DB | SQLite via expo-sqlite | Offline-first storage, works with no internet |
+| Cloud DB | Supabase (PostgreSQL) | Cloud sync + Google auth |
+| AI brain | Claude API (claude-sonnet-4-20250514) | Smart task scheduling & suggestions |
+| HTTP client | fetch() / axios | API calls to Claude + Supabase |
+| Notifications | expo-notifications + FCM | Push reminders, streak alerts |
+| Background jobs | expo-background-fetch + expo-task-manager | Cron-like jobs when app is closed |
+| Preferences | AsyncStorage | User settings, theme, JWT token |
+| Build + deploy | Expo EAS (eas build + eas submit) | Cloud build → Google Play Store |
+| IDE | VS Code + Claude Code extension | Development environment |
+
+---
+
+## Architecture — 4 layers
+
+```
+┌─────────────────────────────────────────────────────┐
+│  LAYER 1 — UI SCREENS (React Native + Expo)         │
+│  Home · Planner · Progress · Settings               │
+└────────────────────┬────────────────────────────────┘
+                     │ user actions
+┌────────────────────▼────────────────────────────────┐
+│  LAYER 2 — APP LOGIC (TypeScript services)          │
+│  TaskManager · AIPlanner · NotificationService      │
+│  SyncManager                                        │
+└────────────┬──────────────────────────┬─────────────┘
+             │ reads/writes             │ sync when online
+┌────────────▼───────────┐   ┌─────────▼──────────────┐
+│  LAYER 3 — LOCAL       │   │  LAYER 4 — CLOUD        │
+│  SQLite (tasks,        │   │  Supabase DB + Auth     │
+│  streaks, queue)       │   │  Claude API             │
+│  AsyncStorage          │   │  FCM · Expo EAS         │
+└────────────────────────┘   └─────────────────────────┘
+```
+
+---
+
+## App architecture pattern
+
+**MVVM — Model / View / ViewModel**
+
+- Model — SQLite tables + Supabase cloud DB
+- View — React Native screen components (`.tsx` files in `/screens`)
+- ViewModel — Custom hooks + context (`/hooks`, `/context`)
+- Services — Business logic, API calls (`/services`)
+
+---
+
+## Folder structure
+
+```
+SmartDay/
+├── CLAUDE.md                    ← You are here
+├── app.json                     ← Expo config (package name, version, icon)
+├── eas.json                     ← EAS build config
+├── tsconfig.json
+├── app/
+│   ├── _layout.tsx              ← Root navigation layout (wraps AuthProvider)
+│   ├── (tabs)/
+│   │   ├── index.tsx            ← Home screen
+│   │   ├── planner.tsx          ← AI Planner screen
+│   │   ├── progress.tsx         ← Progress screen (tabbed)
+│   │   └── settings.tsx         ← Settings screen
+├── components/
+│   ├── TaskRow.tsx              ← Reusable task list item
+│   ├── AIInsightCard.tsx        ← Purple AI suggestion banner
+│   ├── TimeBlock.tsx            ← Planner time block item
+│   ├── HabitRow.tsx             ← Habit row with dots
+│   └── StreakBar.tsx            ← Horizontal streak progress bar
+├── services/
+│   ├── taskService.ts           ← CRUD for tasks (SQLite)
+│   ├── aiPlanner.ts             ← Claude API integration
+│   ├── notificationService.ts   ← FCM + expo-notifications
+│   ├── syncManager.ts           ← Offline-first sync queue
+│   └── supabaseService.ts       ← Supabase client + auth
+├── db/
+│   ├── schema.ts                ← SQLite table definitions
+│   └── migrations.ts            ← DB version migrations
+├── hooks/
+│   ├── useTasks.ts              ← Task state + CRUD hook
+│   ├── useStreaks.ts            ← Streak tracking hook
+│   └── useSync.ts              ← Sync status hook
+├── context/
+│   └── AuthContext.tsx          ← Supabase auth state
+├── constants/
+│   ├── Colors.ts                ← Expo default colors (keep for Themed components)
+│   └── theme.ts                 ← SmartDay colors, spacing, typography
+└── assets/
+    ├── images/icon.png          ← 512x512 app icon
+    └── images/splash-icon.png   ← Splash screen
+```
+
+---
+
+## Screens — 4 screens, 4 nav tabs
+
+### Screen 1 — Home
+**Purpose:** Quick task capture + today's overview
+**Nav tab:** Home (leftmost)
+**Key UI elements:**
+- Greeting header ("Good morning") + date + task count
+- Quick-add bar at the top (prominent, dashed border, + FAB button)
+- AI Insight card (purple, shows Claude's scheduling suggestion)
+- Task list grouped by "Due today" — each row shows:
+  - Checkbox (filled green when done)
+  - Task title + scheduled time below it
+  - Priority badge (high = coral, med = amber, done = gray)
+- Bottom navigation bar (4 tabs)
+
+**No** planner-style time blocks here. Home = capture + glance.
+
+---
+
+### Screen 2 — Planner
+**Purpose:** AI-generated time-blocked schedule for the day
+**Nav tab:** Planner
+**Key UI elements:**
+- Focus hours pill at the top (e.g. "Focus hours: 9am – 12pm · edit")
+  → tapping "edit" opens an inline time picker, NOT settings
+- Time block list: each block shows time label + colored card
+  - Purple = deep work tasks
+  - Teal = meetings / calls
+  - Amber = review / admin tasks
+  - Gray = breaks / buffers
+- "Re-plan with AI" button at the bottom
+  → calls Claude API, regenerates the schedule
+
+**No** raw task list here. Planner = time-blocked AI schedule only.
+
+---
+
+### Screen 3 — Progress
+**Purpose:** Habits tracking + performance stats (merged into one screen)
+**Nav tab:** Progress
+**Two tabs inside this screen:**
+
+**Habits tab (default):**
+- Summary row: best streak badge + active habits count
+- Daily habits list — each row:
+  - Checkbox + habit name
+  - Streak badge (e.g. "14d")
+  - 7 dots (Mon–Sun) filled green = completed, gray = missed
+- "+ New habit" button at bottom
+
+**Stats tab:**
+- 4 metric cards (2x2 grid): Tasks done, Completion rate, Best streak, Avg focus/day
+- Streak progress bars: one per habit, labeled, showing relative length
+
+---
+
+### Screen 4 — Settings
+**Purpose:** Account, notifications, AI preferences, app settings
+**Nav tab:** Settings (rightmost)
+**Sections:**
+- Account: signed-in email (from Supabase auth)
+- Notifications: Daily reminders, Missed task alerts, Streak reminders
+- AI planner: AI suggestions toggle, Work hours
+- App: Dark mode toggle
+- Sign out button (coral/red, bottom)
+
+---
+
+## Database schema — SQLite (local)
+
+### tasks table
+```sql
+CREATE TABLE tasks (
+  id TEXT PRIMARY KEY,           -- UUID
+  title TEXT NOT NULL,
+  priority TEXT DEFAULT 'med',   -- 'high' | 'med' | 'low'
+  status TEXT DEFAULT 'pending', -- 'pending' | 'done' | 'skipped'
+  due_date TEXT,                 -- ISO date string
+  scheduled_time TEXT,           -- '09:00' format
+  recurrence_rule TEXT,          -- 'daily' | 'weekly' | null
+  synced INTEGER DEFAULT 0,      -- 0 = not synced, 1 = synced
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+```
+
+### habits table + habit_logs table + sync_queue table — see db/schema.ts
+
+### AsyncStorage keys
+```
+'user_jwt'      'user_id'      'theme'         'notif_daily'
+'notif_missed'  'notif_streak' 'focus_start'   'focus_end'
+'work_start'    'work_end'     'ai_suggestions'
+```
+
+---
+
+## AI Planner — how it works
+
+**Endpoint:** `POST https://api.anthropic.com/v1/messages`
+**Model:** `claude-sonnet-4-20250514`
+**Max tokens:** 1000
+
+Claude returns a JSON array of time blocks. See `services/aiPlanner.ts`.
+
+**Rules for the AI:**
+- Deep work tasks always go inside focus hours (9am–12pm default)
+- Meetings and admin go outside focus hours
+- Always leave a 60-min lunch buffer around noon
+- If a task was missed yesterday, bump it to high priority today
+- Return only JSON, no prose — parse with `JSON.parse()`
+
+---
+
+## Offline-first sync — how it works
+
+**Golden rule: SQLite always writes first. Cloud syncs second.**
+
+Write to SQLite → log to sync_queue → push to Supabase when online.
+Conflict resolution: last-write-wins on `updated_at`.
+Max 3 retries per record, exponential backoff.
+
+See `services/syncManager.ts`.
+
+---
+
+## Build + deployment
+
+```bash
+# Daily development
+npx expo start         # starts dev server — like python manage.py runserver
+# scan QR in Expo Go app on Android phone
+
+# Production build (Play Store)
+eas build --platform android --profile production
+eas submit --platform android
+
+# OTA update (minor fixes, no Play Store review)
+eas update --branch production --message "fix: sync bug"
+```
+
+---
+
+## Build phases
+
+| Phase | Focus | Status |
+|---|---|---|
+| Phase 1 | Core: SQLite schema, task CRUD, Home + Planner screens | In progress |
+| Phase 2 | AI planner: Claude API, time blocks, recurring tasks | Not started |
+| Phase 3 | Notifications + streaks: FCM, WorkManager, Progress screen | Not started |
+| Phase 4 | Cloud sync + launch: Supabase, EAS build, Play Store | Not started |
+
+---
+
+## Developer context
+
+- Developer background: Python + backend (APIs, databases)
+- New to: React Native, TypeScript, mobile development
+- TypeScript ≈ Python with mandatory type hints
+- `npm install` ≈ `pip install`
+- `npx expo start` ≈ `python manage.py runserver`
+- `fetch()` ≈ Python `requests` library
+- Supabase uses PostgreSQL — same SQL the developer already knows
+- Node.js: use v24 via nvm (`source ~/.nvm/nvm.sh && nvm use 24`)
+
+---
+
+## Code style preferences
+
+- TypeScript strict mode ON
+- Functional components only (no class components)
+- Custom hooks for all stateful logic (no logic in screen files)
+- All API calls wrapped in try/catch with meaningful error messages
+- SQLite operations always async/await
+- No hardcoded strings — constants in `/constants/` files
+- Comments in plain English, not technical jargon
+
+---
+
+## Environment variables (never commit these)
+
+```
+EXPO_PUBLIC_SUPABASE_URL=https://yourproject.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=your_anon_key_here
+ANTHROPIC_API_KEY=your_claude_api_key_here
+```
+
+Store in `.env` file. `.env` is already in `.gitignore`.
+
+---
+
+## When helping with this project, Claude Code should:
+
+1. Always follow the 4-screen structure — never suggest adding a 5th screen
+2. Write TypeScript, not JavaScript
+3. Use expo-sqlite for all local data — not AsyncStorage for structured data
+4. Follow offline-first pattern — SQLite first, Supabase second
+5. Keep screen files thin — all logic goes in `/services` or `/hooks`
+6. Use the color system from `constants/theme.ts`: purple = AI/deep work, teal = meetings, amber = admin/review, gray = breaks/neutral
+7. Ask before installing new dependencies — keep the bundle lean
+8. When generating components, match the mockup designs described above
+9. All Claude API calls use model `claude-sonnet-4-20250514`
+10. Never store the Anthropic API key in client-side code without confirming the user understands the security implications
+11. Always activate Node v24 before running npm/expo commands: `source ~/.nvm/nvm.sh && nvm use 24`
+
+################################################################
+# package.json
+################################################################
+{
+  "name": "my-app",
+  "main": "expo-router/entry",
+  "version": "1.0.0",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "web": "expo start --web"
+  },
+  "dependencies": {
+    "@expo/vector-icons": "^15.0.3",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-navigation/native": "^7.1.8",
+    "@supabase/supabase-js": "^2.105.1",
+    "expo": "~54.0.33",
+    "expo-background-fetch": "~14.0.9",
+    "expo-constants": "~18.0.13",
+    "expo-font": "~14.0.11",
+    "expo-linking": "~8.0.11",
+    "expo-notifications": "~0.32.17",
+    "expo-router": "~6.0.23",
+    "expo-splash-screen": "~31.0.13",
+    "expo-sqlite": "~16.0.10",
+    "expo-status-bar": "~3.0.9",
+    "expo-task-manager": "~14.0.9",
+    "expo-web-browser": "~15.0.10",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "react-native": "0.81.5",
+    "react-native-get-random-values": "^2.0.0",
+    "react-native-reanimated": "~4.1.1",
+    "react-native-safe-area-context": "~5.6.0",
+    "react-native-screens": "~4.16.0",
+    "react-native-web": "~0.21.0",
+    "react-native-worklets": "0.5.1",
+    "uuid": "^14.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "~19.1.0",
+    "@types/uuid": "^10.0.0",
+    "react-test-renderer": "19.1.0",
+    "typescript": "~5.9.2"
+  },
+  "private": true
+}
+
+################################################################
+# app.json
+################################################################
+{
+  "expo": {
+    "name": "SmartDay",
+    "slug": "smartday",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "smartday",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/images/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "edgeToEdgeEnabled": true,
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
+
+################################################################
+# tsconfig.json
+################################################################
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    }
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    ".expo/types/**/*.ts",
+    "expo-env.d.ts"
+  ]
+}
+
+################################################################
+# app/_layout.tsx
+################################################################
+import 'react-native-get-random-values'; // polyfill must be first import
+import React, { useState, useEffect } from 'react';
+import FontAwesome from '@expo/vector-icons/FontAwesome';
+import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
+import { useFonts } from 'expo-font';
+import { Stack } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
+import * as SQLite from 'expo-sqlite';
+import 'react-native-reanimated';
+
+import { AuthProvider } from '@/context/AuthContext';
+import { AppThemeProvider, useTheme } from '@/context/ThemeContext';
+import { runMigrations } from '@/db/migrations';
+
+export { ErrorBoundary } from 'expo-router';
+
+export const unstable_settings = { initialRouteName: '(tabs)' };
+
+SplashScreen.preventAutoHideAsync();
+
+export default function RootLayout() {
+  const [loaded, fontError] = useFonts({
+    SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
+    ...FontAwesome.font,
+  });
+  const [dbReady, setDbReady] = useState(false);
+
+  useEffect(() => {
+    if (fontError) throw fontError;
+  }, [fontError]);
+
+  useEffect(() => {
+    const db = SQLite.openDatabaseSync('smartday.db');
+    runMigrations(db)
+      .then(() => setDbReady(true))
+      .catch((e) => {
+        console.error('Migration failed:', e);
+        setDbReady(true);
+      });
+  }, []);
+
+  useEffect(() => {
+    if (loaded && dbReady) SplashScreen.hideAsync();
+  }, [loaded, dbReady]);
+
+  if (!loaded || !dbReady) return null;
+
+  return (
+    <AppThemeProvider>
+      <AuthProvider>
+        <RootLayoutNav />
+      </AuthProvider>
+    </AppThemeProvider>
+  );
+}
+
+function RootLayoutNav() {
+  const { isDark } = useTheme();
+  return (
+    <ThemeProvider value={isDark ? DarkTheme : DefaultTheme}>
+      <Stack>
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+      </Stack>
+    </ThemeProvider>
+  );
+}
+
+################################################################
+# app/(tabs)/_layout.tsx
+################################################################
+import React from 'react';
+import FontAwesome from '@expo/vector-icons/FontAwesome';
+import { Tabs } from 'expo-router';
+import { useColorScheme } from '@/components/useColorScheme';
+import { useClientOnlyValue } from '@/components/useClientOnlyValue';
+import { Colors } from '@/constants/theme';
+
+function TabBarIcon(props: { name: React.ComponentProps<typeof FontAwesome>['name']; color: string }) {
+  return <FontAwesome size={24} style={{ marginBottom: -3 }} {...props} />;
+}
+
+export default function TabLayout() {
+  const colorScheme = useColorScheme();
+  const isDark = colorScheme === 'dark';
+
+  return (
+    <Tabs
+      screenOptions={{
+        tabBarActiveTintColor: Colors.primary,
+        tabBarInactiveTintColor: Colors.gray,
+        tabBarStyle: {
+          backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
+          borderTopColor: Colors.border,
+        },
+        headerShown: useClientOnlyValue(false, true),
+        headerStyle: { backgroundColor: isDark ? '#0F172A' : '#FFFFFF' },
+        headerTintColor: isDark ? '#F8FAFC' : '#0F172A',
+      }}
+    >
+      <Tabs.Screen
+        name="index"
+        options={{
+          title: 'Home',
+          tabBarIcon: ({ color }) => <TabBarIcon name="home" color={color} />,
+        }}
+      />
+      <Tabs.Screen
+        name="planner"
+        options={{
+          title: 'Planner',
+          tabBarIcon: ({ color }) => <TabBarIcon name="calendar" color={color} />,
+        }}
+      />
+      <Tabs.Screen
+        name="progress"
+        options={{
+          title: 'Progress',
+          tabBarIcon: ({ color }) => <TabBarIcon name="bar-chart" color={color} />,
+        }}
+      />
+      <Tabs.Screen
+        name="settings"
+        options={{
+          title: 'Settings',
+          tabBarIcon: ({ color }) => <TabBarIcon name="cog" color={color} />,
+        }}
+      />
+    </Tabs>
+  );
+}
+
+################################################################
+# app/(tabs)/index.tsx
+################################################################
+import React, { useState, useRef } from 'react';
+import {
+  View, Text, StyleSheet, ScrollView, TouchableOpacity,
+  TextInput, KeyboardAvoidingView, Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useThemeColors } from '@/context/ThemeContext';
+import AIInsightCard from '@/components/AIInsightCard';
+import TaskRow from '@/components/TaskRow';
+import { useTasks } from '@/hooks/useTasks';
+import { Priority } from '@/services/taskService';
+
+const PRIORITIES: { label: string; value: Priority; color: string }[] = [
+  { label: 'High', value: 'high', color: Colors.coral },
+  { label: 'Med',  value: 'med',  color: Colors.amber },
+  { label: 'Low',  value: 'low',  color: Colors.gray  },
+];
+
+function greeting(): string {
+  const h = new Date().getHours();
+  if (h < 12) return 'Good morning';
+  if (h < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+export default function HomeScreen() {
+  const colors = useThemeColors();
+  const { tasks, toggleTask, addTask } = useTasks();
+  const [adding, setAdding] = useState(false);
+  const [title, setTitle] = useState('');
+  const [priority, setPriority] = useState<Priority>('med');
+  const inputRef = useRef<TextInput>(null);
+
+  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const pendingCount = tasks.filter(t => t.status === 'pending').length;
+
+  function openAdder() {
+    setAdding(true);
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }
+
+  function cancel() {
+    setAdding(false);
+    setTitle('');
+    setPriority('med');
+  }
+
+  async function submit() {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    await addTask(trimmed, priority);
+    setTitle('');
+    setPriority('med');
+    setAdding(false);
+  }
+
+  return (
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={80}>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+          {/* Header */}
+          <View style={styles.header}>
+            <Text style={[styles.greeting, { color: colors.textPrimary }]}>{greeting()} 👋</Text>
+            <Text style={[styles.date, { color: colors.textSecondary }]}>{today}</Text>
+            <Text style={styles.taskCount}>{pendingCount} tasks due today</Text>
+          </View>
+
+          {/* Quick-add bar */}
+          {adding ? (
+            <View style={[styles.adder, { backgroundColor: colors.surface, borderColor: Colors.primary }]}>
+              <TextInput
+                ref={inputRef}
+                style={[styles.input, { color: colors.textPrimary }]}
+                placeholder="What do you need to do?"
+                placeholderTextColor={colors.textSecondary}
+                value={title}
+                onChangeText={setTitle}
+                onSubmitEditing={submit}
+                returnKeyType="done"
+                maxLength={120}
+              />
+              <View style={styles.pills}>
+                {PRIORITIES.map(p => (
+                  <TouchableOpacity
+                    key={p.value}
+                    style={[styles.pill, { borderColor: p.color }, priority === p.value && { backgroundColor: p.color }]}
+                    onPress={() => setPriority(p.value)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.pillText, { color: priority === p.value ? '#fff' : p.color }]}>{p.label}</Text>
+                  </TouchableOpacity>
+                ))}
+                <View style={{ flex: 1 }} />
+                <TouchableOpacity onPress={cancel} style={styles.cancelBtn}>
+                  <Text style={[styles.cancelText, { color: colors.textSecondary }]}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={submit}
+                  style={[styles.addBtn, !title.trim() && styles.addBtnDisabled]}
+                  disabled={!title.trim()}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.addBtnText}>Add</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <TouchableOpacity style={styles.quickAdd} onPress={openAdder} activeOpacity={0.7}>
+              <Text style={[styles.quickAddPlaceholder, { color: colors.textSecondary }]}>+ Add a task...</Text>
+            </TouchableOpacity>
+          )}
+
+          {/* AI Insight */}
+          <AIInsightCard message="Schedule your deep work session first — you complete 80% more tasks before noon." />
+
+          {/* Task list */}
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Due today</Text>
+          {tasks.map(task => (
+            <TaskRow key={task.id} task={task} onToggle={() => toggleTask(task.id)} />
+          ))}
+          {tasks.length === 0 && (
+            <Text style={[styles.emptyState, { color: colors.textSecondary }]}>No tasks yet. Add one above!</Text>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  scroll: { padding: Spacing.md },
+  header: { marginBottom: Spacing.lg },
+  greeting: { ...Typography.heading },
+  date: { ...Typography.body, marginTop: 2 },
+  taskCount: { ...Typography.caption, color: Colors.primary, marginTop: 4 },
+  quickAdd: {
+    borderWidth: 1.5, borderStyle: 'dashed', borderColor: Colors.primary,
+    borderRadius: 10, padding: Spacing.md, marginBottom: Spacing.md,
+  },
+  quickAddPlaceholder: { ...Typography.body },
+  adder: {
+    borderWidth: 1.5, borderRadius: 10,
+    padding: Spacing.sm, marginBottom: Spacing.md,
+  },
+  input: { ...Typography.body, padding: Spacing.sm, minHeight: 40 },
+  pills: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, marginTop: Spacing.xs, paddingHorizontal: Spacing.xs },
+  pill: { borderWidth: 1.5, borderRadius: 20, paddingHorizontal: Spacing.sm, paddingVertical: 3 },
+  pillText: { ...Typography.caption, fontWeight: '600' },
+  cancelBtn: { paddingHorizontal: Spacing.sm, paddingVertical: 6 },
+  cancelText: { ...Typography.body },
+  addBtn: { backgroundColor: Colors.primary, borderRadius: 8, paddingHorizontal: Spacing.md, paddingVertical: 6 },
+  addBtnDisabled: { backgroundColor: Colors.gray },
+  addBtnText: { ...Typography.body, color: '#fff', fontWeight: '700' },
+  sectionTitle: { ...Typography.subheading, marginBottom: Spacing.sm },
+  emptyState: { ...Typography.body, textAlign: 'center', marginTop: Spacing.xl },
+});
+
+################################################################
+# app/(tabs)/planner.tsx
+################################################################
+import React, { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useThemeColors } from '@/context/ThemeContext';
+import TimeBlock, { TimeBlockData } from '@/components/TimeBlock';
+import { generateDayPlan } from '@/services/aiPlanner';
+import { useTasks } from '@/hooks/useTasks';
+
+export default function PlannerScreen() {
+  const colors = useThemeColors();
+  const { tasks } = useTasks();
+  const [blocks, setBlocks] = useState<TimeBlockData[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const replan = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const plan = await generateDayPlan(tasks);
+      setBlocks(plan);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not generate plan.');
+    } finally {
+      setLoading(false);
+    }
+  }, [tasks]);
+
+  return (
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        {/* Focus hours pill */}
+        <View style={[styles.focusPill, { backgroundColor: Colors.primary + '18' }]}>
+          <Text style={styles.focusText}>Focus hours: 9am – 12pm</Text>
+          <TouchableOpacity>
+            <Text style={styles.editLink}>edit</Text>
+          </TouchableOpacity>
+        </View>
+
+        {blocks.length === 0 && !loading && (
+          <View style={styles.empty}>
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>No plan yet</Text>
+            <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>
+              Tap "Re-plan with AI" to generate today's schedule.
+            </Text>
+          </View>
+        )}
+
+        {loading && <ActivityIndicator color={Colors.primary} size="large" style={{ marginTop: Spacing.xl }} />}
+
+        {error && <Text style={styles.error}>{error}</Text>}
+
+        {blocks.map((block, i) => <TimeBlock key={i} block={block} />)}
+      </ScrollView>
+
+      <View style={[styles.footer, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
+        <TouchableOpacity style={styles.replanBtn} onPress={replan} disabled={loading} activeOpacity={0.8}>
+          <Text style={styles.replanText}>✦ Re-plan with AI</Text>
+        </TouchableOpacity>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  scroll: { padding: Spacing.md, paddingBottom: 100 },
+  focusPill: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    borderRadius: 20, paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, marginBottom: Spacing.lg,
+  },
+  focusText: { ...Typography.body, color: Colors.primary, fontWeight: '600' },
+  editLink: { ...Typography.body, color: Colors.primary, textDecorationLine: 'underline' },
+  empty: { alignItems: 'center', marginTop: Spacing.xl * 2 },
+  emptyTitle: { ...Typography.subheading, marginBottom: Spacing.sm },
+  emptyBody: { ...Typography.body, textAlign: 'center' },
+  error: { ...Typography.body, color: Colors.coral, textAlign: 'center', marginTop: Spacing.md },
+  footer: {
+    position: 'absolute', bottom: 0, left: 0, right: 0,
+    padding: Spacing.md, borderTopWidth: 1,
+  },
+  replanBtn: { backgroundColor: Colors.primary, borderRadius: 12, padding: Spacing.md, alignItems: 'center' },
+  replanText: { ...Typography.body, color: '#fff', fontWeight: '700' },
+});
+
+################################################################
+# app/(tabs)/progress.tsx
+################################################################
+import React, { useState, useRef } from 'react';
+import {
+  View, Text, StyleSheet, ScrollView, TouchableOpacity,
+  TextInput, KeyboardAvoidingView, Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useThemeColors } from '@/context/ThemeContext';
+import HabitRow from '@/components/HabitRow';
+import StreakBar from '@/components/StreakBar';
+import { useStreaks } from '@/hooks/useStreaks';
+
+type Tab = 'habits' | 'stats';
+type Frequency = 'daily' | 'weekly';
+
+export default function ProgressScreen() {
+  const colors = useThemeColors();
+  const [activeTab, setActiveTab] = useState<Tab>('habits');
+  const { habits, toggleToday, addHabit } = useStreaks();
+  const bestStreak = habits.reduce((max, h) => Math.max(max, h.streak), 0);
+
+  const [adding, setAdding] = useState(false);
+  const [habitTitle, setHabitTitle] = useState('');
+  const [frequency, setFrequency] = useState<Frequency>('daily');
+  const inputRef = useRef<TextInput>(null);
+
+  function openAdder() {
+    setAdding(true);
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }
+
+  function cancel() {
+    setAdding(false);
+    setHabitTitle('');
+    setFrequency('daily');
+  }
+
+  async function submit() {
+    const trimmed = habitTitle.trim();
+    if (!trimmed) return;
+    await addHabit(trimmed, frequency);
+    setHabitTitle('');
+    setFrequency('daily');
+    setAdding(false);
+  }
+
+  return (
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
+      {/* Tab switcher */}
+      <View style={[styles.tabBar, { borderBottomColor: colors.border, backgroundColor: colors.background }]}>
+        {(['habits', 'stats'] as Tab[]).map(tab => (
+          <TouchableOpacity
+            key={tab}
+            style={[styles.tab, activeTab === tab && styles.tabActive]}
+            onPress={() => setActiveTab(tab)}
+          >
+            <Text style={[styles.tabText, { color: activeTab === tab ? Colors.primary : colors.textSecondary },
+              activeTab === tab && styles.tabTextActive]}>
+              {tab.charAt(0).toUpperCase() + tab.slice(1)}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={80}>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+          {activeTab === 'habits' ? (
+            <>
+              <View style={styles.summary}>
+                <View style={[styles.summaryItem, { backgroundColor: colors.surface }]}>
+                  <Text style={styles.summaryValue}>🔥 {bestStreak}d</Text>
+                  <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Best streak</Text>
+                </View>
+                <View style={[styles.summaryItem, { backgroundColor: colors.surface }]}>
+                  <Text style={styles.summaryValue}>{habits.length}</Text>
+                  <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Active habits</Text>
+                </View>
+              </View>
+
+              {habits.map(habit => (
+                <HabitRow key={habit.id} habit={habit} onToggleToday={() => toggleToday(habit.id)} />
+              ))}
+
+              {habits.length === 0 && !adding && (
+                <Text style={[styles.emptyState, { color: colors.textSecondary }]}>No habits yet. Add one below!</Text>
+              )}
+
+              {adding ? (
+                <View style={[styles.adder, { backgroundColor: colors.surface, borderColor: Colors.primary }]}>
+                  <TextInput
+                    ref={inputRef}
+                    style={[styles.input, { color: colors.textPrimary }]}
+                    placeholder="Habit name (e.g. Exercise, Read 30 min)"
+                    placeholderTextColor={colors.textSecondary}
+                    value={habitTitle}
+                    onChangeText={setHabitTitle}
+                    onSubmitEditing={submit}
+                    returnKeyType="done"
+                    maxLength={80}
+                  />
+                  <View style={styles.adderRow}>
+                    <TouchableOpacity
+                      style={[styles.freqPill, { borderColor: Colors.primary }, frequency === 'daily' && { backgroundColor: Colors.primary }]}
+                      onPress={() => setFrequency('daily')}
+                    >
+                      <Text style={[styles.freqText, { color: frequency === 'daily' ? '#fff' : Colors.primary }]}>Daily</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.freqPill, { borderColor: Colors.primary }, frequency === 'weekly' && { backgroundColor: Colors.primary }]}
+                      onPress={() => setFrequency('weekly')}
+                    >
+                      <Text style={[styles.freqText, { color: frequency === 'weekly' ? '#fff' : Colors.primary }]}>Weekly</Text>
+                    </TouchableOpacity>
+                    <View style={{ flex: 1 }} />
+                    <TouchableOpacity onPress={cancel} style={styles.cancelBtn}>
+                      <Text style={[styles.cancelText, { color: colors.textSecondary }]}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={submit}
+                      style={[styles.addConfirmBtn, !habitTitle.trim() && styles.addConfirmBtnDisabled]}
+                      disabled={!habitTitle.trim()}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.addConfirmText}>Add</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity style={styles.addBtn} onPress={openAdder} activeOpacity={0.7}>
+                  <Text style={styles.addBtnText}>+ New habit</Text>
+                </TouchableOpacity>
+              )}
+            </>
+          ) : (
+            <>
+              <View style={styles.statsGrid}>
+                {[
+                  { label: 'Tasks done', value: '—' },
+                  { label: 'Completion rate', value: '—%' },
+                  { label: 'Best streak', value: `${bestStreak}d` },
+                  { label: 'Avg focus/day', value: '—h' },
+                ].map(card => (
+                  <View key={card.label} style={[styles.statCard, { backgroundColor: colors.surface }]}>
+                    <Text style={styles.statValue}>{card.value}</Text>
+                    <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{card.label}</Text>
+                  </View>
+                ))}
+              </View>
+
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Streak progress</Text>
+              {habits.map(habit => (
+                <StreakBar key={habit.id} label={habit.title} current={habit.streak} best={bestStreak} />
+              ))}
+              {habits.length === 0 && (
+                <Text style={[styles.emptyState, { color: colors.textSecondary }]}>
+                  Add habits in the Habits tab to see streaks here.
+                </Text>
+              )}
+            </>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  tabBar: { flexDirection: 'row', borderBottomWidth: 1 },
+  tab: { flex: 1, paddingVertical: Spacing.sm + 2, alignItems: 'center' },
+  tabActive: { borderBottomWidth: 2, borderBottomColor: Colors.primary },
+  tabText: { ...Typography.body },
+  tabTextActive: { fontWeight: '700' },
+  scroll: { padding: Spacing.md },
+  summary: { flexDirection: 'row', marginBottom: Spacing.lg, gap: Spacing.md },
+  summaryItem: { flex: 1, borderRadius: 10, padding: Spacing.md, alignItems: 'center' },
+  summaryValue: { ...Typography.subheading, color: Colors.primary, fontWeight: '700' },
+  summaryLabel: { ...Typography.caption, marginTop: 4 },
+  emptyState: { ...Typography.body, textAlign: 'center', marginTop: Spacing.xl, marginBottom: Spacing.md },
+  addBtn: {
+    borderWidth: 1.5, borderStyle: 'dashed', borderColor: Colors.primary,
+    borderRadius: 10, padding: Spacing.md, alignItems: 'center', marginTop: Spacing.md,
+  },
+  addBtnText: { ...Typography.body, color: Colors.primary, fontWeight: '600' },
+  adder: { borderWidth: 1.5, borderRadius: 10, padding: Spacing.sm, marginTop: Spacing.md },
+  input: { ...Typography.body, padding: Spacing.sm, minHeight: 40 },
+  adderRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, marginTop: Spacing.xs, paddingHorizontal: Spacing.xs },
+  freqPill: { borderWidth: 1.5, borderRadius: 20, paddingHorizontal: Spacing.sm, paddingVertical: 3 },
+  freqText: { ...Typography.caption, fontWeight: '600' },
+  cancelBtn: { paddingHorizontal: Spacing.sm, paddingVertical: 6 },
+  cancelText: { ...Typography.body },
+  addConfirmBtn: { backgroundColor: Colors.primary, borderRadius: 8, paddingHorizontal: Spacing.md, paddingVertical: 6 },
+  addConfirmBtnDisabled: { backgroundColor: Colors.gray },
+  addConfirmText: { ...Typography.body, color: '#fff', fontWeight: '700' },
+  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginBottom: Spacing.lg },
+  statCard: { width: '47%', borderRadius: 10, padding: Spacing.md, alignItems: 'center' },
+  statValue: { ...Typography.subheading, color: Colors.primary, fontWeight: '700' },
+  statLabel: { ...Typography.caption, marginTop: 4, textAlign: 'center' },
+  sectionTitle: { ...Typography.subheading, marginBottom: Spacing.sm },
+});
+
+################################################################
+# app/(tabs)/settings.tsx
+################################################################
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity, Alert } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useTheme, useThemeColors } from '@/context/ThemeContext';
+import { useAuth } from '@/context/AuthContext';
+
+export default function SettingsScreen() {
+  const colors = useThemeColors();
+  const { isDark, setIsDark } = useTheme();
+  const { session, signOut } = useAuth();
+
+  const [notifDaily, setNotifDaily] = useState(true);
+  const [notifMissed, setNotifMissed] = useState(true);
+  const [notifStreak, setNotifStreak] = useState(false);
+  const [aiSuggestions, setAiSuggestions] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      const vals = await AsyncStorage.multiGet(['notif_daily', 'notif_missed', 'notif_streak', 'ai_suggestions']);
+      const map = Object.fromEntries(vals);
+      if (map.notif_daily    !== null) setNotifDaily(map.notif_daily !== 'false');
+      if (map.notif_missed   !== null) setNotifMissed(map.notif_missed !== 'false');
+      if (map.notif_streak   !== null) setNotifStreak(map.notif_streak === 'true');
+      if (map.ai_suggestions !== null) setAiSuggestions(map.ai_suggestions !== 'false');
+    })();
+  }, []);
+
+  async function toggle(key: string, value: boolean, setter: (v: boolean) => void) {
+    setter(value);
+    await AsyncStorage.setItem(key, value.toString());
+  }
+
+  async function handleSignOut() {
+    Alert.alert('Sign out', 'Are you sure you want to sign out?', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Sign out', style: 'destructive', onPress: signOut },
+    ]);
+  }
+
+  return (
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.surface }]} edges={['top']}>
+      <ScrollView contentContainerStyle={styles.scroll}>
+
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>Account</Text>
+        <View style={[styles.card, { backgroundColor: colors.card }]}>
+          <Text style={[styles.label, { color: colors.textSecondary }]}>Signed in as</Text>
+          <Text style={[styles.value, { color: colors.textPrimary }]}>{session?.user.email ?? 'Not signed in'}</Text>
+        </View>
+
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>Notifications</Text>
+        <View style={[styles.card, { backgroundColor: colors.card }]}>
+          <SettingRow label="Daily reminders" sub="8:00 AM" value={notifDaily}  onToggle={v => toggle('notif_daily',    v, setNotifDaily)}  colors={colors} />
+          <SettingRow label="Missed task alerts"             value={notifMissed} onToggle={v => toggle('notif_missed',   v, setNotifMissed)} colors={colors} />
+          <SettingRow label="Streak reminders"               value={notifStreak} onToggle={v => toggle('notif_streak',   v, setNotifStreak)} colors={colors} last />
+        </View>
+
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>AI Planner</Text>
+        <View style={[styles.card, { backgroundColor: colors.card }]}>
+          <SettingRow label="AI suggestions on home" value={aiSuggestions} onToggle={v => toggle('ai_suggestions', v, setAiSuggestions)} colors={colors} />
+          <View style={styles.row}>
+            <View>
+              <Text style={[styles.label, { color: colors.textPrimary }]}>Work hours</Text>
+              <Text style={[styles.sub, { color: colors.textSecondary }]}>9:00 AM – 6:00 PM</Text>
+            </View>
+          </View>
+        </View>
+
+        <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>App</Text>
+        <View style={[styles.card, { backgroundColor: colors.card }]}>
+          {/* Dark mode is wired to ThemeContext so it takes effect immediately */}
+          <SettingRow label="Dark mode" value={isDark} onToggle={setIsDark} colors={colors} last />
+        </View>
+
+        <TouchableOpacity style={styles.signOutBtn} onPress={handleSignOut}>
+          <Text style={styles.signOutText}>Sign out</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+interface RowProps {
+  label: string;
+  sub?: string;
+  value: boolean;
+  onToggle: (v: boolean) => void;
+  colors: ReturnType<typeof useThemeColors>;
+  last?: boolean;
+}
+
+function SettingRow({ label, sub, value, onToggle, colors, last }: RowProps) {
+  return (
+    <View style={[styles.settingRow, !last && { borderBottomWidth: 1, borderBottomColor: colors.border }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
+        {sub && <Text style={[styles.sub, { color: colors.textSecondary }]}>{sub}</Text>}
+      </View>
+      <Switch
+        value={value}
+        onValueChange={onToggle}
+        trackColor={{ false: colors.border, true: Colors.primary }}
+        thumbColor="#fff"
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  scroll: { padding: Spacing.md },
+  sectionHeader: {
+    ...Typography.caption, fontWeight: '700', textTransform: 'uppercase',
+    letterSpacing: 0.5, marginTop: Spacing.lg, marginBottom: Spacing.xs,
+  },
+  card: { borderRadius: 12, padding: Spacing.md, marginBottom: Spacing.xs },
+  settingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: Spacing.sm },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: Spacing.sm },
+  label: { ...Typography.body },
+  value: { ...Typography.body, marginTop: 2 },
+  sub: { ...Typography.caption, marginTop: 2 },
+  signOutBtn: { backgroundColor: Colors.coral, borderRadius: 12, padding: Spacing.md, alignItems: 'center', marginTop: Spacing.xl },
+  signOutText: { ...Typography.body, color: '#fff', fontWeight: '700' },
+});
+
+################################################################
+# constants/theme.ts
+################################################################
+export const Colors = {
+  primary: '#7C3AED',
+  teal: '#0D9488',
+  amber: '#D97706',
+  gray: '#6B7280',
+  coral: '#F87171',
+  green: '#22C55E',
+
+  background: { light: '#FFFFFF', dark: '#0F172A' },
+  surface:    { light: '#F8FAFC', dark: '#1E293B' },
+  text: {
+    primary:   '#0F172A',
+    secondary: '#64748B',
+    light:     '#F8FAFC',
+  },
+  border: '#E2E8F0',
+};
+
+export const Spacing = {
+  xs: 4,
+  sm: 8,
+  md: 16,
+  lg: 24,
+  xl: 32,
+};
+
+export const Typography = {
+  heading:    { fontSize: 24, fontWeight: '700' as const },
+  subheading: { fontSize: 18, fontWeight: '600' as const },
+  body:       { fontSize: 16, fontWeight: '400' as const },
+  caption:    { fontSize: 12, fontWeight: '400' as const },
+};
+
+// Flat resolved color set — use this in components instead of Colors directly.
+// All values are plain strings so they can be used in inline styles at render time.
+export interface ThemeColors {
+  primary: string;
+  teal: string;
+  amber: string;
+  gray: string;
+  coral: string;
+  green: string;
+  background: string;
+  surface: string;
+  card: string;
+  textPrimary: string;
+  textSecondary: string;
+  border: string;
+}
+
+export function getThemeColors(isDark: boolean): ThemeColors {
+  return {
+    primary: '#7C3AED',
+    teal:    '#0D9488',
+    amber:   '#D97706',
+    gray:    '#6B7280',
+    coral:   '#F87171',
+    green:   '#22C55E',
+    background:     isDark ? '#0F172A' : '#FFFFFF',
+    surface:        isDark ? '#1E293B' : '#F8FAFC',
+    card:           isDark ? '#1E293B' : '#FFFFFF',
+    textPrimary:    isDark ? '#F1F5F9' : '#0F172A',
+    textSecondary:  isDark ? '#94A3B8' : '#64748B',
+    border:         isDark ? '#334155' : '#E2E8F0',
+  };
+}
+
+################################################################
+# context/ThemeContext.tsx
+################################################################
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ThemeColors, getThemeColors } from '@/constants/theme';
+
+interface ThemeContextValue {
+  isDark: boolean;
+  colors: ThemeColors;
+  setIsDark: (dark: boolean) => Promise<void>;
+}
+
+const ThemeContext = createContext<ThemeContextValue>({
+  isDark: false,
+  colors: getThemeColors(false),
+  setIsDark: async () => {},
+});
+
+export function AppThemeProvider({ children }: { children: React.ReactNode }) {
+  const [isDark, setDarkState] = useState(false);
+
+  useEffect(() => {
+    AsyncStorage.getItem('theme').then(val => {
+      if (val === 'dark') setDarkState(true);
+    });
+  }, []);
+
+  const setIsDark = useCallback(async (dark: boolean) => {
+    setDarkState(dark);
+    await AsyncStorage.setItem('theme', dark ? 'dark' : 'light');
+  }, []);
+
+  return (
+    <ThemeContext.Provider value={{ isDark, colors: getThemeColors(isDark), setIsDark }}>
+      {children}
+    </ThemeContext.Provider>
+  );
+}
+
+export function useTheme() {
+  return useContext(ThemeContext);
+}
+
+// Convenience hook — returns just the resolved color set
+export function useThemeColors(): ThemeColors {
+  return useContext(ThemeContext).colors;
+}
+
+################################################################
+# context/AuthContext.tsx
+################################################################
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { Session } from '@supabase/supabase-js';
+import { supabase, signInWithGoogle, signOut as supabaseSignOut } from '@/services/supabaseService';
+
+interface AuthContextValue {
+  session: Session | null;
+  loading: boolean;
+  signIn: () => Promise<void>;
+  signOut: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue>({
+  session: null,
+  loading: true,
+  signIn: async () => {},
+  signOut: async () => {},
+});
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    supabase.auth.getSession()
+      .then(({ data }) => setSession(data.session))
+      .catch(() => {}) // network error when Supabase not configured — stay signed out
+      .finally(() => setLoading(false));
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
+    });
+
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  return (
+    <AuthContext.Provider
+      value={{
+        session,
+        loading,
+        signIn: signInWithGoogle,
+        signOut: supabaseSignOut,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  return useContext(AuthContext);
+}
+
+################################################################
+# db/schema.ts
+################################################################
+export const CREATE_TASKS_TABLE = `
+  CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    priority TEXT DEFAULT 'med',
+    status TEXT DEFAULT 'pending',
+    due_date TEXT,
+    scheduled_time TEXT,
+    recurrence_rule TEXT,
+    synced INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+`;
+
+export const CREATE_HABITS_TABLE = `
+  CREATE TABLE IF NOT EXISTS habits (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    frequency TEXT DEFAULT 'daily',
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+`;
+
+export const CREATE_HABIT_LOGS_TABLE = `
+  CREATE TABLE IF NOT EXISTS habit_logs (
+    id TEXT PRIMARY KEY,
+    habit_id TEXT REFERENCES habits(id),
+    completed_date TEXT NOT NULL,
+    completed INTEGER DEFAULT 0
+  );
+`;
+
+export const CREATE_SYNC_QUEUE_TABLE = `
+  CREATE TABLE IF NOT EXISTS sync_queue (
+    id TEXT PRIMARY KEY,
+    table_name TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    retry_count INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+`;
+
+################################################################
+# db/migrations.ts
+################################################################
+import * as SQLite from 'expo-sqlite';
+import {
+  CREATE_TASKS_TABLE,
+  CREATE_HABITS_TABLE,
+  CREATE_HABIT_LOGS_TABLE,
+  CREATE_SYNC_QUEUE_TABLE,
+} from './schema';
+
+const CURRENT_VERSION = 1;
+
+export async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.execAsync(`PRAGMA journal_mode = WAL;`);
+
+  const result = await db.getFirstAsync<{ user_version: number }>(`PRAGMA user_version;`);
+  const version = result?.user_version ?? 0;
+
+  if (version < 1) {
+    await db.execAsync(CREATE_TASKS_TABLE);
+    await db.execAsync(CREATE_HABITS_TABLE);
+    await db.execAsync(CREATE_HABIT_LOGS_TABLE);
+    await db.execAsync(CREATE_SYNC_QUEUE_TABLE);
+  }
+
+  await db.execAsync(`PRAGMA user_version = ${CURRENT_VERSION};`);
+}
+
+################################################################
+# services/taskService.ts
+################################################################
+import * as SQLite from 'expo-sqlite';
+import { v4 as uuidv4 } from 'uuid';
+
+export type Priority = 'high' | 'med' | 'low';
+export type TaskStatus = 'pending' | 'done' | 'skipped';
+
+export interface Task {
+  id: string;
+  title: string;
+  priority: Priority;
+  status: TaskStatus;
+  due_date: string | null;
+  scheduled_time: string | null;
+  recurrence_rule: string | null;
+  synced: number;
+  created_at: string;
+  updated_at: string;
+}
+
+let db: SQLite.SQLiteDatabase | null = null;
+
+function getDb(): SQLite.SQLiteDatabase {
+  if (!db) {
+    db = SQLite.openDatabaseSync('smartday.db');
+  }
+  return db;
+}
+
+export async function getTodayTasks(): Promise<Task[]> {
+  const today = new Date().toISOString().split('T')[0];
+  const database = getDb();
+  return database.getAllAsync<Task>(
+    `SELECT * FROM tasks WHERE due_date = ? AND status != 'skipped' ORDER BY scheduled_time ASC`,
+    [today],
+  );
+}
+
+export async function getAllPendingTasks(): Promise<Task[]> {
+  const database = getDb();
+  return database.getAllAsync<Task>(
+    `SELECT * FROM tasks WHERE status = 'pending' ORDER BY due_date ASC`,
+  );
+}
+
+export async function createTask(
+  title: string,
+  priority: Priority = 'med',
+  dueDate?: string,
+): Promise<Task> {
+  const now = new Date().toISOString();
+  const task: Task = {
+    id: uuidv4(),
+    title,
+    priority,
+    status: 'pending',
+    due_date: dueDate ?? new Date().toISOString().split('T')[0],
+    scheduled_time: null,
+    recurrence_rule: null,
+    synced: 0,
+    created_at: now,
+    updated_at: now,
+  };
+  const database = getDb();
+  await database.runAsync(
+    `INSERT INTO tasks (id, title, priority, status, due_date, scheduled_time, recurrence_rule, synced, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [task.id, task.title, task.priority, task.status, task.due_date, task.scheduled_time, task.recurrence_rule, task.synced, task.created_at, task.updated_at],
+  );
+  return task;
+}
+
+export async function updateTaskStatus(id: string, status: TaskStatus): Promise<void> {
+  const now = new Date().toISOString();
+  const database = getDb();
+  await database.runAsync(
+    `UPDATE tasks SET status = ?, synced = 0, updated_at = ? WHERE id = ?`,
+    [status, now, id],
+  );
+}
+
+export async function deleteTask(id: string): Promise<void> {
+  const database = getDb();
+  await database.runAsync(`DELETE FROM tasks WHERE id = ?`, [id]);
+}
+
+################################################################
+# services/aiPlanner.ts
+################################################################
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Task } from './taskService';
+import { TimeBlockData } from '@/components/TimeBlock';
+import { supabase } from './supabaseService';
+
+export async function generateDayPlan(tasks: Task[]): Promise<TimeBlockData[]> {
+  // Require an active session — the Edge Function verifies this JWT server-side,
+  // keeping ANTHROPIC_API_KEY out of the app bundle entirely.
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) {
+    throw new Error('Sign in required to use the AI planner.');
+  }
+
+  const [focusStart, focusEnd, workStart, workEnd] = await AsyncStorage.multiGet([
+    'focus_start', 'focus_end', 'work_start', 'work_end',
+  ]).then(pairs => pairs.map(([, v]) => v));
+
+  const pendingTasks = tasks
+    .filter(t => t.status === 'pending')
+    .map(t => ({ id: t.id, title: t.title, priority: t.priority }));
+
+  const { data, error } = await supabase.functions.invoke('generate-plan', {
+    body: {
+      tasks: pendingTasks,
+      focusStart: focusStart ?? '09:00',
+      focusEnd:   focusEnd   ?? '12:00',
+      workStart:  workStart  ?? '09:00',
+      workEnd:    workEnd    ?? '18:00',
+    },
+  });
+
+  if (error) throw new Error(error.message);
+  return data as TimeBlockData[];
+}
+
+################################################################
+# services/notificationService.ts
+################################################################
+import * as Notifications from 'expo-notifications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
+
+export async function requestPermissions(): Promise<boolean> {
+  const { status } = await Notifications.requestPermissionsAsync();
+  return status === 'granted';
+}
+
+export async function scheduleDailyReminder(hour: number, minute: number): Promise<void> {
+  await Notifications.cancelAllScheduledNotificationsAsync();
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: 'SmartDay',
+      body: "Good morning! Your day plan is ready. Let's go! 🚀",
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.CALENDAR,
+      hour,
+      minute,
+      repeats: true,
+    },
+  });
+}
+
+export async function fireStreakReminder(habitTitle: string): Promise<void> {
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: "Don't break your streak! 🔥",
+      body: `Complete "${habitTitle}" before midnight to keep your streak going.`,
+    },
+    trigger: null,
+  });
+}
+
+export async function syncNotificationSettings(): Promise<void> {
+  const dailyOn = (await AsyncStorage.getItem('notif_daily')) !== 'false';
+  if (dailyOn) {
+    await scheduleDailyReminder(8, 0);
+  } else {
+    await Notifications.cancelAllScheduledNotificationsAsync();
+  }
+}
+
+################################################################
+# services/syncManager.ts
+################################################################
+import * as SQLite from 'expo-sqlite';
+import { supabase } from './supabaseService';
+
+interface SyncQueueItem {
+  id: string;
+  table_name: string;
+  record_id: string;
+  operation: 'INSERT' | 'UPDATE' | 'DELETE';
+  payload: string;
+  retry_count: number;
+}
+
+const MAX_RETRIES = 3;
+
+let db: SQLite.SQLiteDatabase | null = null;
+
+function getDb(): SQLite.SQLiteDatabase {
+  if (!db) db = SQLite.openDatabaseSync('smartday.db');
+  return db;
+}
+
+export async function enqueueChange(
+  tableName: string,
+  recordId: string,
+  operation: SyncQueueItem['operation'],
+  payload: object,
+): Promise<void> {
+  const database = getDb();
+  const id = `${Date.now()}-${Math.random()}`;
+  await database.runAsync(
+    `INSERT INTO sync_queue (id, table_name, record_id, operation, payload) VALUES (?, ?, ?, ?, ?)`,
+    [id, tableName, recordId, operation, JSON.stringify(payload)],
+  );
+}
+
+export async function flushSyncQueue(): Promise<void> {
+  const database = getDb();
+  const items = await database.getAllAsync<SyncQueueItem>(
+    `SELECT * FROM sync_queue WHERE retry_count < ? ORDER BY created_at ASC`,
+    [MAX_RETRIES],
+  );
+
+  for (const item of items) {
+    try {
+      await pushToSupabase(item);
+      await database.runAsync(`DELETE FROM sync_queue WHERE id = ?`, [item.id]);
+    } catch {
+      await database.runAsync(
+        `UPDATE sync_queue SET retry_count = retry_count + 1 WHERE id = ?`,
+        [item.id],
+      );
+    }
+  }
+}
+
+async function pushToSupabase(item: SyncQueueItem): Promise<void> {
+  const payload = JSON.parse(item.payload);
+
+  if (item.operation === 'DELETE') {
+    const { error } = await supabase.from(item.table_name).delete().eq('id', item.record_id);
+    if (error) throw new Error(error.message);
+  } else {
+    const { error } = await supabase.from(item.table_name).upsert(payload);
+    if (error) throw new Error(error.message);
+  }
+}
+
+################################################################
+# services/supabaseService.ts
+################################################################
+import { createClient } from '@supabase/supabase-js';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// Fall back to a dummy URL so createClient doesn't throw at import time
+// when credentials aren't configured yet (Phase 1 — offline only).
+const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
+const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key';
+
+export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: {
+    storage: AsyncStorage,
+    autoRefreshToken: true,
+    persistSession: true,
+    detectSessionInUrl: false,
+  },
+});
+
+export async function signInWithGoogle(): Promise<void> {
+  const { error } = await supabase.auth.signInWithOAuth({ provider: 'google' });
+  if (error) throw new Error(error.message);
+}
+
+export async function signOut(): Promise<void> {
+  const { error } = await supabase.auth.signOut();
+  if (error) throw new Error(error.message);
+}
+
+export async function getSession() {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw new Error(error.message);
+  return data.session;
+}
+
+################################################################
+# hooks/useTasks.ts
+################################################################
+import { useState, useEffect, useCallback } from 'react';
+import { getTodayTasks, updateTaskStatus, createTask, Task, Priority } from '@/services/taskService';
+
+export function useTasks() {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setLoading(true);
+      const data = await getTodayTasks();
+      setTasks(data);
+    } catch (e) {
+      setError('Failed to load tasks');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const toggleTask = useCallback(async (id: string) => {
+    const task = tasks.find(t => t.id === id);
+    if (!task) return;
+    const next = task.status === 'done' ? 'pending' : 'done';
+    await updateTaskStatus(id, next);
+    setTasks(prev => prev.map(t => t.id === id ? { ...t, status: next } : t));
+  }, [tasks]);
+
+  const addTask = useCallback(async (title: string, priority: Priority = 'med') => {
+    const task = await createTask(title, priority);
+    setTasks(prev => [...prev, task]);
+    return task;
+  }, []);
+
+  return { tasks, loading, error, toggleTask, addTask, reload: load };
+}
+
+################################################################
+# hooks/useStreaks.ts
+################################################################
+import { useState, useEffect, useCallback } from 'react';
+import * as SQLite from 'expo-sqlite';
+import { v4 as uuidv4 } from 'uuid';
+import { HabitWithStreak } from '@/components/HabitRow';
+
+let db: SQLite.SQLiteDatabase | null = null;
+function getDb() {
+  if (!db) db = SQLite.openDatabaseSync('smartday.db');
+  return db;
+}
+
+interface RawHabit { id: string; title: string; frequency: string }
+interface RawLog { completed_date: string; completed: number }
+
+export function useStreaks() {
+  const [habits, setHabits] = useState<HabitWithStreak[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    try {
+      setLoading(true);
+      const database = getDb();
+      const rawHabits = await database.getAllAsync<RawHabit>(
+        `SELECT * FROM habits WHERE frequency = 'daily' ORDER BY created_at ASC`,
+      );
+
+      const today = new Date();
+      const result: HabitWithStreak[] = [];
+
+      for (const habit of rawHabits) {
+        const logs = await database.getAllAsync<RawLog>(
+          `SELECT completed_date, completed FROM habit_logs WHERE habit_id = ? ORDER BY completed_date DESC LIMIT 30`,
+          [habit.id],
+        );
+
+        const logMap = new Map(logs.map(l => [l.completed_date, l.completed === 1]));
+        const todayStr = today.toISOString().split('T')[0];
+        const completedToday = logMap.get(todayStr) ?? false;
+
+        const completedDays = Array.from({ length: 7 }, (_, i) => {
+          const d = new Date(today);
+          // Start from Monday of current week
+          const dayOfWeek = today.getDay() === 0 ? 6 : today.getDay() - 1;
+          d.setDate(today.getDate() - dayOfWeek + i);
+          return logMap.get(d.toISOString().split('T')[0]) ?? false;
+        });
+
+        let streak = 0;
+        for (let i = 0; i < 30; i++) {
+          const d = new Date(today);
+          d.setDate(today.getDate() - i);
+          const dateStr = d.toISOString().split('T')[0];
+          if (logMap.get(dateStr)) streak++;
+          else break;
+        }
+
+        result.push({ id: habit.id, title: habit.title, streak, completedDays, completedToday });
+      }
+
+      setHabits(result);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const toggleToday = useCallback(async (habitId: string) => {
+    const database = getDb();
+    const today = new Date().toISOString().split('T')[0];
+    const existing = await database.getFirstAsync<{ id: string; completed: number }>(
+      `SELECT id, completed FROM habit_logs WHERE habit_id = ? AND completed_date = ?`,
+      [habitId, today],
+    );
+
+    if (existing) {
+      await database.runAsync(
+        `UPDATE habit_logs SET completed = ? WHERE id = ?`,
+        [existing.completed === 1 ? 0 : 1, existing.id],
+      );
+    } else {
+      const id = `${Date.now()}-${Math.random()}`;
+      await database.runAsync(
+        `INSERT INTO habit_logs (id, habit_id, completed_date, completed) VALUES (?, ?, ?, 1)`,
+        [id, habitId, today],
+      );
+    }
+    await load();
+  }, [load]);
+
+  const addHabit = useCallback(async (title: string, frequency: 'daily' | 'weekly' = 'daily') => {
+    const database = getDb();
+    const id = uuidv4();
+    const now = new Date().toISOString();
+    await database.runAsync(
+      `INSERT INTO habits (id, title, frequency, created_at) VALUES (?, ?, ?, ?)`,
+      [id, title, frequency, now],
+    );
+    await load();
+  }, [load]);
+
+  return { habits, loading, toggleToday, addHabit, reload: load };
+}
+
+################################################################
+# hooks/useSync.ts
+################################################################
+import { useState, useCallback } from 'react';
+import { flushSyncQueue } from '@/services/syncManager';
+
+export function useSync() {
+  const [syncing, setSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const sync = useCallback(async () => {
+    try {
+      setSyncing(true);
+      setError(null);
+      await flushSyncQueue();
+      setLastSyncedAt(new Date());
+    } catch (e) {
+      setError('Sync failed. Will retry automatically.');
+    } finally {
+      setSyncing(false);
+    }
+  }, []);
+
+  return { syncing, lastSyncedAt, error, sync };
+}
+
+################################################################
+# components/TaskRow.tsx
+################################################################
+import React from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Task } from '@/services/taskService';
+import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useThemeColors } from '@/context/ThemeContext';
+
+interface Props {
+  task: Task;
+  onToggle: () => void;
+}
+
+const PRIORITY_COLORS: Record<string, string> = {
+  high: Colors.coral,
+  med: Colors.amber,
+  low: Colors.gray,
+};
+
+export default function TaskRow({ task, onToggle }: Props) {
+  const colors = useThemeColors();
+  const isDone = task.status === 'done';
+  const priorityColor = isDone ? Colors.gray : PRIORITY_COLORS[task.priority];
+
+  return (
+    <TouchableOpacity
+      style={[styles.row, { backgroundColor: colors.surface }]}
+      onPress={onToggle}
+      activeOpacity={0.7}
+    >
+      <View style={[styles.checkbox, isDone && styles.checkboxDone]}>
+        {isDone && <Text style={styles.checkmark}>✓</Text>}
+      </View>
+      <View style={styles.content}>
+        <Text style={[styles.title, { color: isDone ? Colors.gray : colors.textPrimary }, isDone && styles.titleDone]}>
+          {task.title}
+        </Text>
+        {task.scheduled_time && (
+          <Text style={[styles.time, { color: colors.textSecondary }]}>{task.scheduled_time}</Text>
+        )}
+      </View>
+      <View style={[styles.badge, { backgroundColor: priorityColor + '22' }]}>
+        <Text style={[styles.badgeText, { color: priorityColor }]}>
+          {isDone ? 'done' : task.priority}
+        </Text>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingVertical: Spacing.sm, paddingHorizontal: Spacing.sm,
+    marginBottom: Spacing.xs, borderRadius: 10,
+  },
+  checkbox: {
+    width: 22, height: 22, borderRadius: 11, borderWidth: 2,
+    borderColor: Colors.gray, alignItems: 'center', justifyContent: 'center',
+    marginRight: Spacing.sm,
+  },
+  checkboxDone: { backgroundColor: Colors.green, borderColor: Colors.green },
+  checkmark: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  content: { flex: 1 },
+  title: { ...Typography.body },
+  titleDone: { textDecorationLine: 'line-through' },
+  time: { ...Typography.caption, marginTop: 2 },
+  badge: { paddingHorizontal: Spacing.xs + 2, paddingVertical: 2, borderRadius: 6 },
+  badgeText: { ...Typography.caption, fontWeight: '600' },
+});
+
+################################################################
+# components/AIInsightCard.tsx
+################################################################
+import React from 'react';
+import { View, Text, StyleSheet } from 'react-native';
+import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useThemeColors } from '@/context/ThemeContext';
+
+interface Props {
+  message: string;
+}
+
+export default function AIInsightCard({ message }: Props) {
+  const colors = useThemeColors();
+  return (
+    <View style={[styles.card, { backgroundColor: Colors.primary + '18' }]}>
+      <Text style={styles.label}>✦ AI Insight</Text>
+      <Text style={[styles.message, { color: colors.textPrimary }]}>{message}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderLeftWidth: 3, borderLeftColor: Colors.primary,
+    borderRadius: 10, padding: Spacing.md, marginBottom: Spacing.md,
+  },
+  label: {
+    ...Typography.caption, color: Colors.primary, fontWeight: '700',
+    marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5,
+  },
+  message: { ...Typography.body, lineHeight: 22 },
+});
+
+################################################################
+# components/TimeBlock.tsx
+################################################################
+import React from 'react';
+import { View, Text, StyleSheet } from 'react-native';
+import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useThemeColors } from '@/context/ThemeContext';
+
+export type TimeBlockType = 'deep_work' | 'meeting' | 'review' | 'break';
+
+export interface TimeBlockData {
+  time: string;
+  task_id: string | null;
+  title: string;
+  duration_mins: number;
+  type: TimeBlockType;
+}
+
+interface Props {
+  block: TimeBlockData;
+}
+
+const TYPE_COLORS: Record<TimeBlockType, string> = {
+  deep_work: Colors.primary,
+  meeting:   Colors.teal,
+  review:    Colors.amber,
+  break:     Colors.gray,
+};
+
+const TYPE_LABELS: Record<TimeBlockType, string> = {
+  deep_work: 'Deep Work',
+  meeting:   'Meeting',
+  review:    'Review',
+  break:     'Break',
+};
+
+export default function TimeBlock({ block }: Props) {
+  const colors = useThemeColors();
+  const color = TYPE_COLORS[block.type];
+
+  return (
+    <View style={styles.row}>
+      <Text style={[styles.time, { color: colors.textSecondary }]}>{block.time}</Text>
+      <View style={[styles.card, { backgroundColor: colors.surface, borderLeftColor: color }]}>
+        <Text style={[styles.title, { color }]} numberOfLines={1}>{block.title}</Text>
+        <View style={styles.meta}>
+          <Text style={[styles.meta_text, { color: colors.textSecondary }]}>{TYPE_LABELS[block.type]}</Text>
+          <Text style={[styles.meta_text, { color: colors.textSecondary }]}>{block.duration_mins}m</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: Spacing.sm },
+  time: { ...Typography.caption, width: 44, paddingTop: Spacing.sm + 2 },
+  card: { flex: 1, borderRadius: 10, borderLeftWidth: 4, padding: Spacing.sm + 2 },
+  title: { ...Typography.body, fontWeight: '600' },
+  meta: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
+  meta_text: { ...Typography.caption },
+});
+
+################################################################
+# components/HabitRow.tsx
+################################################################
+import React from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useThemeColors } from '@/context/ThemeContext';
+
+export interface HabitWithStreak {
+  id: string;
+  title: string;
+  streak: number;
+  completedDays: boolean[];
+  completedToday: boolean;
+}
+
+interface Props {
+  habit: HabitWithStreak;
+  onToggleToday: () => void;
+}
+
+const DAY_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+export default function HabitRow({ habit, onToggleToday }: Props) {
+  const colors = useThemeColors();
+
+  return (
+    <View style={[styles.row, { backgroundColor: colors.surface }]}>
+      <TouchableOpacity
+        style={[styles.checkbox, habit.completedToday && styles.checkboxDone]}
+        onPress={onToggleToday}
+        activeOpacity={0.7}
+      >
+        {habit.completedToday && <Text style={styles.checkmark}>✓</Text>}
+      </TouchableOpacity>
+
+      <View style={styles.content}>
+        <Text style={[styles.title, { color: colors.textPrimary }]}>{habit.title}</Text>
+        <View style={styles.dots}>
+          {DAY_LABELS.map((label, i) => (
+            <View key={i} style={styles.dotCol}>
+              <View style={[styles.dot, { backgroundColor: colors.border }, habit.completedDays[i] && styles.dotFilled]} />
+              <Text style={[styles.dayLabel, { color: colors.textSecondary }]}>{label}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.streakBadge}>
+        <Text style={styles.streakText}>{habit.streak}d</Text>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingVertical: Spacing.sm, paddingHorizontal: Spacing.sm,
+    marginBottom: Spacing.xs, borderRadius: 10,
+  },
+  checkbox: {
+    width: 22, height: 22, borderRadius: 11, borderWidth: 2,
+    borderColor: Colors.gray, alignItems: 'center', justifyContent: 'center',
+    marginRight: Spacing.sm,
+  },
+  checkboxDone: { backgroundColor: Colors.green, borderColor: Colors.green },
+  checkmark: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  content: { flex: 1 },
+  title: { ...Typography.body, marginBottom: 6 },
+  dots: { flexDirection: 'row', gap: 6 },
+  dotCol: { alignItems: 'center', gap: 2 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  dotFilled: { backgroundColor: Colors.green },
+  dayLabel: { fontSize: 9 },
+  streakBadge: {
+    backgroundColor: Colors.primary + '18',
+    paddingHorizontal: Spacing.xs + 2, paddingVertical: 2, borderRadius: 6, marginLeft: Spacing.sm,
+  },
+  streakText: { ...Typography.caption, color: Colors.primary, fontWeight: '700' },
+});
+
+################################################################
+# components/StreakBar.tsx
+################################################################
+import React from 'react';
+import { View, Text, StyleSheet } from 'react-native';
+import { Colors, Spacing, Typography } from '@/constants/theme';
+import { useThemeColors } from '@/context/ThemeContext';
+
+interface Props {
+  label: string;
+  current: number;
+  best: number;
+}
+
+export default function StreakBar({ label, current, best }: Props) {
+  const colors = useThemeColors();
+  const ratio = best > 0 ? current / best : 0;
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
+        <Text style={styles.value}>{current}d</Text>
+      </View>
+      <View style={[styles.track, { backgroundColor: colors.border }]}>
+        <View style={[styles.fill, { flex: ratio }]} />
+        <View style={{ flex: 1 - ratio }} />
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { marginBottom: Spacing.md },
+  header: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
+  label: { ...Typography.body },
+  value: { ...Typography.body, color: Colors.primary, fontWeight: '700' },
+  track: { height: 8, borderRadius: 4, flexDirection: 'row', overflow: 'hidden' },
+  fill: { backgroundColor: Colors.primary, borderRadius: 4 },
+});
+
+################################################################
+# supabase/functions/generate-plan/index.ts
+################################################################
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+const MODEL = 'claude-sonnet-4-20250514';
+
+interface TaskInput {
+  id: string;
+  title: string;
+  priority: 'high' | 'med' | 'low';
+}
+
+interface PlanRequest {
+  tasks: TaskInput[];
+  focusStart: string;
+  focusEnd: string;
+  workStart: string;
+  workEnd: string;
+}
+
+function buildPrompt(req: PlanRequest): string {
+  return `You are a daily planner. Schedule these tasks into a time-blocked day plan.
+
+Focus hours (deep work only): ${req.focusStart}–${req.focusEnd}
+Work hours: ${req.workStart}–${req.workEnd}
+
+Rules:
+- Place deep work tasks inside focus hours
+- Place meetings and admin tasks outside focus hours
+- Leave a 60-minute lunch buffer around noon (12:00–13:00)
+- If a high-priority task exists, schedule it first within focus hours
+- Return ONLY a JSON array, no prose
+
+Tasks:
+${JSON.stringify(req.tasks, null, 2)}
+
+Return format:
+[{ "time": "09:00", "task_id": "uuid or null", "title": "...", "duration_mins": 60, "type": "deep_work|meeting|review|break" }]`;
+}
+
+Deno.serve(async (req) => {
+  // Handle CORS preflight
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: CORS_HEADERS });
+  }
+
+  // Verify the user's JWT
+  const authHeader = req.headers.get('Authorization');
+  if (!authHeader) {
+    return new Response(JSON.stringify({ error: 'Missing Authorization header' }), {
+      status: 401,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL')!,
+    Deno.env.get('SUPABASE_ANON_KEY')!,
+    { global: { headers: { Authorization: authHeader } } },
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+    });
+  }
+
+  // Parse request body
+  let body: PlanRequest;
+  try {
+    body = await req.json();
+  } catch {
+    return new Response(JSON.stringify({ error: 'Invalid JSON body' }), {
+      status: 400,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+    });
+  }
+
+  // Call Claude API — key is a Supabase secret, never exposed to the client
+  const apiKey = Deno.env.get('ANTHROPIC_API_KEY');
+  if (!apiKey) {
+    return new Response(JSON.stringify({ error: 'API key not configured' }), {
+      status: 500,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const claudeRes = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: MODEL,
+      max_tokens: 1000,
+      messages: [{ role: 'user', content: buildPrompt(body) }],
+    }),
+  });
+
+  if (!claudeRes.ok) {
+    const errText = await claudeRes.text();
+    return new Response(JSON.stringify({ error: `Claude error: ${claudeRes.status}`, detail: errText }), {
+      status: 502,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const claudeData = await claudeRes.json();
+  const planJson = claudeData.content[0].text;
+
+  // Validate it's parseable before returning
+  try {
+    JSON.parse(planJson);
+  } catch {
+    return new Response(JSON.stringify({ error: 'Claude returned non-JSON response', raw: planJson }), {
+      status: 502,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+    });
+  }
+
+  return new Response(planJson, {
+    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+  });
+});
+
+################################################################
+# .env.example
+################################################################
+# Copy this file to .env and fill in your values.
+# NEVER commit .env to git.
+
+EXPO_PUBLIC_SUPABASE_URL=https://yourproject.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key_here
+
+# ANTHROPIC_API_KEY is NOT stored here.
+# It lives as a Supabase secret on the server (never in the app bundle).
+# Set it once with: supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
+
+################################################################
+# eas.json
+################################################################
+{
+  "cli": {
+    "version": ">= 16.0.0"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal"
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "production": {
+      "android": {
+        "buildType": "aab"
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "android": {
+        "serviceAccountKeyPath": "./google-service-account.json",
+        "track": "production"
+      }
+    }
+  }
+}
+
